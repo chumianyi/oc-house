@@ -22,9 +22,11 @@ env:
   FLUTTER_VERSION: '3.24.5'
   JAVA_VERSION: '17'
 
+# 同一分支上连续推送时，让新构建接管、旧的自动让位，避免两个构建同时抢
+# 资源和同时写同名 Release 附件。但打 tag 的发布构建绝不取消——那是最终产物。
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   apk:
