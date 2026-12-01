@@ -1,0 +1,172 @@
+name: Build APK
+
+# 唯一构建入口：APK 只在 GitHub 的机器上编译，本地不做任何打包。
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '覆盖版本号（形如 1.0.1，留空则读 pubspec.yaml）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: '3.24.5'
+  JAVA_VERSION: '17'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: 编译 · 签名 · 对齐
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: 取出源码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: 安装 Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: 读取版本号
+        id: ver
+        run: |
+          PUB_VER=$(grep '^version:' pubspec.yaml | sed 's/version: *//' | tr -d '\r')
+          NAME=${PUB_VER%%+*}
+          CODE=${PUB_VER##*+}
+          if [ "$CODE" = "$NAME" ]; then CODE=1; fi
+          OVERRIDE="${{ github.event.inputs.version }}"
+          if [ -n "$OVERRIDE" ]; then
+            NAME="$OVERRIDE"
+            CODE=$(( ${GITHUB_RUN_NUMBER} + 100 ))
+          fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=v$NAME" >> "$GITHUB_OUTPUT"
+          echo "版本：$NAME ($CODE)"
+
+      - name: 依赖解析
+        run: flutter pub get
+
+      - name: 静态检查
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        continue-on-error: true
+
+      - name: 准备 Android 环境
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" >> android/local.properties
+          echo "flutter.sdk=$FLUTTER_ROOT" >> android/local.properties
+          chmod +x android/gradlew
+          # 仓库 secret 里若有私有 keystore 就优先用，覆盖仓库内的公共自签名
+          if [ -n "$KS_B64" ]; then
+            printf '%s' "$KS_B64" | base64 -d > android/keystore/private.jks
+            {
+              echo "storePassword=$KS_STORE_PASS"
+              echo "keyPassword=$KS_KEY_PASS"
+              echo "keyAlias=$KS_ALIAS"
+              echo "storeFile=../keystore/private.jks"
+            } > android/key.properties
+            echo "签名来源：仓库 Secrets 中的私有 keystore"
+          else
+            echo "签名来源：仓库内置公共自签名密钥（保证后续版本可覆盖安装）"
+          fi
+
+      - name: 编译 release APK
+        run: |
+          flutter build apk --release \
+            --build-name=${{ steps.ver.outputs.name }} \
+            --build-number=${{ steps.ver.outputs.code }} \
+            --target-platform android-arm,android-arm64,android-x64
+          ls -lh build/app/outputs/flutter-apk/
+
+      - name: zipalign 四字节对齐
+        id: align
+        run: |
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          echo "bt=$BT" >> "$GITHUB_OUTPUT"
+          RAW=build/app/outputs/flutter-apk/app-release.apk
+          "$BT/zipalign" -p -f 4 "$RAW" build/app/outputs/flutter-apk/aligned.apk
+          "$BT/zipalign" -c -v 4 build/app/outputs/flutter-apk/aligned.apk | tail -3
+
+      - name: apksigner 重新签名
+        id: sign
+        run: |
+          BT="${{ steps.align.outputs.bt }}"
+          OUT="build/app/outputs/flutter-apk/OC-House-${{ steps.ver.outputs.name }}.apk"
+          "$BT/apksigner" sign \
+            --ks android/keystore/$( [ -f android/keystore/private.jks ] && echo private.jks || echo oc-house.jks ) \
+            --ks-pass "pass:$(grep storePassword android/key.properties | cut -d= -f2)" \
+            --key-pass "pass:$(grep keyPassword android/key.properties | cut -d= -f2)" \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$OUT" \
+            build/app/outputs/flutter-apk/aligned.apk
+          echo "out=$OUT" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT"
+
+      - name: 校验签名与对齐
+        run: |
+          BT="${{ steps.align.outputs.bt }}"
+          OUT="${{ steps.sign.outputs.out }}"
+          "$BT/apksigner" verify --verbose --print-certs "$OUT"
+          "$BT/zipalign" -c -v 4 "$OUT"
+          echo "SHA-256: $(sha256sum "$OUT" | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "大小: $(du -h "$OUT" | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: oc-house-apk-${{ steps.ver.outputs.name }}
+          path: |
+            ${{ steps.sign.outputs.out }}
+            build/app/outputs/flutter-apk/output-metadata.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: 发布 Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: OC屋 ${{ steps.ver.outputs.name }}
+          body: |
+            ## OC屋 ${{ steps.ver.outputs.name }}
+
+            壳程序 APK。首次启动会引导下载云端资源包（约 14 MB），
+            也可以先在「设置 → 资源管理」里「自己导入」离线包。
+
+            - 编译：GitHub Actions（Flutter ${{ env.FLUTTER_VERSION }}）
+            - 最小系统：Android 5.0 / API 21
+            - 签名：已 zipalign + apksigner 校验
+            - 本仓库代码以 GPL-3.0 授权
+          files: ${{ steps.sign.outputs.out }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

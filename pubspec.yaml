@@ -1,0 +1,21 @@
+name: oc_house
+description: "OC屋 — 把想象出来的孩子放进房间里。云端资源驱动 · 2D骨骼换装 · 跑酷 · 剧情阅读"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.3
+  archive: ^3.6.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

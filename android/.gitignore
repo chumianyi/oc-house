@@ -1,0 +1,11 @@
+/.gradle
+/captures/
+/local.properties
+GeneratedPluginRegistrant.java
+
+# 本项目用的是公开的自签名密钥，目的是保证不同版本的 APK 能互相覆盖安装，
+# 所以 key.properties 与 keystore 必须入库。若你要换成自己的私有密钥，
+# 把下面两行的注释去掉，改走 GitHub Secrets 注入（见 README）。
+# key.properties
+# **/*.jks
+# **/*.keystore
