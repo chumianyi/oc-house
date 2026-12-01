@@ -13,6 +13,12 @@ class AppSettings extends ChangeNotifier {
   static const String defaultServer =
       'https://chumianyi.github.io/oc-house-res/manifest.json';
 
+  /// 默认服务器在部分地区解析不稳，主地址不通时依次退到这些镜像。
+  /// 只在用户没有自定义服务器时启用。
+  static const List<String> mirrorServers = <String>[
+    'https://afb104c58108781fe.app.workbuddy.host/manifest.json?sharecode=2KCPW2INWB',
+  ];
+
   bool masterSound = true;
   bool sfxEnabled = true;
   double bgmVolume = 0.55;
@@ -85,7 +91,9 @@ class AppSettings extends ChangeNotifier {
   String get manifestUrl {
     final trimmed = serverUrl.trim();
     if (trimmed.isEmpty) return defaultServer;
-    if (trimmed.endsWith('.json')) return trimmed;
+    // 带 query 的地址（镜像带 sharecode）要先按 path 判断，不能直接 endsWith。
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed != null && parsed.path.endsWith('.json')) return trimmed;
     if (trimmed.endsWith('/')) return '${trimmed}manifest.json';
     return '$trimmed/manifest.json';
   }

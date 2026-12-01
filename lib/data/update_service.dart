@@ -32,27 +32,45 @@ class UpdateService {
   CheckResult? lastResult;
 
   Future<CheckResult> check({String? urlOverride, bool force = false}) async {
-    final url = urlOverride ?? AppSettings.instance.manifestUrl;
-    CheckResult result;
-    try {
-      final manifest = await _fetch(url);
-      final local = ResourceRepository.instance.current;
-      if (local == null) {
-        result = CheckResult(CheckOutcome.available, manifest: manifest);
-      } else if (compareVersions(manifest.packVersion, local.packVersion) > 0) {
-        result = CheckResult(CheckOutcome.available, manifest: manifest);
-      } else {
-        result = CheckResult(CheckOutcome.upToDate, manifest: manifest);
+    final urls = <String>[urlOverride ?? AppSettings.instance.manifestUrl];
+    if (urlOverride == null) {
+      for (final mirror in AppSettings.mirrorServers) {
+        if (!urls.contains(mirror)) urls.add(mirror);
       }
-    } on _ManifestNetworkError catch (e) {
-      result = CheckResult(CheckOutcome.networkError, message: e.message);
-    } on _ManifestParseError catch (e) {
-      result = CheckResult(CheckOutcome.parseError, message: e.message);
-    } catch (e) {
-      result = CheckResult(CheckOutcome.serverError, message: '$e');
     }
-    lastResult = result;
-    return result;
+
+    CheckResult? lastError;
+    for (var i = 0; i < urls.length; i++) {
+      final url = urls[i];
+      try {
+        final manifest = await _fetch(url);
+        final local = ResourceRepository.instance.current;
+        final CheckResult result;
+        if (local == null) {
+          result = CheckResult(CheckOutcome.available, manifest: manifest);
+        } else if (compareVersions(manifest.packVersion, local.packVersion) > 0) {
+          result = CheckResult(CheckOutcome.available, manifest: manifest);
+        } else {
+          result = CheckResult(CheckOutcome.upToDate, manifest: manifest);
+        }
+        lastResult = result;
+        return result;
+      } on _ManifestNetworkError catch (e) {
+        lastError = CheckResult(CheckOutcome.networkError, message: e.message);
+      } on _ManifestParseError catch (e) {
+        lastError = CheckResult(CheckOutcome.parseError, message: e.message);
+      } catch (e) {
+        lastError = CheckResult(CheckOutcome.serverError, message: '$e');
+      }
+      if (i + 1 < urls.length) {
+        // 主地址不通就换镜像，别让用户卡在启动页。
+        debugPrint('清单获取失败，切换镜像：$url');
+      }
+    }
+
+    lastResult = lastError ??
+        const CheckResult(CheckOutcome.serverError, message: '所有线路都没有返回清单');
+    return lastResult!;
   }
 
   Future<bool> hasNetwork() async {
