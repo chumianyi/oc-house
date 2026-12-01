@@ -13,11 +13,11 @@
 
 ## 从哪里拿 APK
 
-只有一处：本仓库的 **Releases** 页面。
+**下载页（推荐给普通用户）**：<https://afb104c58108781fe.app.workbuddy.host/?sharecode=2KCPW2INWB>
 
-```
-Releases → 最新版本 → Assets → OC-House-<版本号>.apk
-```
+页面与安装包同源托管，点一下直接下载，附带二维码、SHA-256 与安装说明。国内直连速度实测 30 MB/s 上下。
+
+**GitHub**：`Releases → 最新版本 → Assets → OC-House-<版本号>.apk`。部分网络环境下 `objects.githubusercontent.com` 会被拦截（返回 502），此时请用上面的下载页。
 
 APK **全部由 GitHub Actions 在云端编译**（`.github/workflows/build.yml`），本地不做任何打包。每次推送 `main` 或打 `v*` 标签都会自动产出新的 APK，并附上 zipalign 与 apksigner 的校验结果。
 
@@ -96,6 +96,18 @@ story/ diary/ levels/ images/ audio/
 - **自己导入**：从文件管理器选一个 ZIP，走同一套校验流程。
 
 任意一步校验不过都不会污染已安装版本，可以随时在资源管理里**回滚到上一版本**。
+
+### 资源包与清单地址
+
+| 用途 | 地址 |
+| --- | --- |
+| 资源包 ZIP（14.4 MB） | <https://afb104c58108781fe.app.workbuddy.host/oc_house_pack_v1.0.0.zip?sharecode=2KCPW2INWB> |
+| 更新清单 manifest | <https://afb104c58108781fe.app.workbuddy.host/manifest.json?sharecode=2KCPW2INWB> |
+| 清单主地址（GitHub Pages） | <https://chumianyi.github.io/oc-house-res/manifest.json> |
+| 散文件 rawBase（差分用） | `https://chumianyi.github.io/oc-house-res/pack/` |
+| 资源仓库 | <https://github.com/chumianyi/oc-house-res> |
+
+应用默认读 GitHub Pages 的清单；该域名在部分网络下会超时，代码里内置了镜像清单作为第二条，主地址连不上会自动换过去。差分更新需要在 rawBase 上逐文件取，若取不到会**自动退回整包下载**，不会卡住。
 
 ---
 
